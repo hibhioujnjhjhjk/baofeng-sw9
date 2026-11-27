@@ -28,3 +28,8 @@
 ## Risks
 - No SW-9 stock firmware exists publicly; flashing anything erases it. Need a dump first: SWD (ST-Link/Pico, if RDP is off) or a 1 KB-dumper image (loses first 1 KB of app).
 - Wrong image for HW revision -> boots but broken (OK2MOP: UV-18 Pro Max image on UV-18 Pro ran at <10% speed due to missing FM chip). Calibration lives in SPI flash; back it up via CPS first.
+
+## RadioFoundry fit (github.com/RadioFoundry/RadioFoundry, MIT)
+- Has an MIT FD6818 driver (`drivers/rf/fd6818`, from DM-32UV/RT10) and ST7789/ST7735 display drivers; platforms only `stm32f4` and `hrc7000`; FM-only boards allowed (`dmr = NULL`).
+- Size check (md380 board, arm-gcc 13.3): FM-only default build 300 KB flash / 132 KB RAM; with APRS, debug link, USB, GPS, crash log, P25/NXDN off: 189 KB flash / 105 KB RAM. An AT32F415-class part (128 KB / 32 KB) can't hold it. Upstream port only works if the SW-9 MCU is much bigger.
+- Upstream clean-room rule: implementers must not read vendor disassembly/decompiled code; facts enter only as prose in `docs/spec/hardware-<b>.md`.
