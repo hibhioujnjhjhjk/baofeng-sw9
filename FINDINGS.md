@@ -41,3 +41,8 @@
 - Need flat (no de-emphasis, no 300 Hz HPF) discriminator audio from the FD6818. BK4819-class AF type in 0x47 bits 11:8 has non-audio output types; whether one is flat on the FD6818 is unverified.
 - Built (fw/): RadioFoundry P25 RX stack + own glue. Host end-to-end tests pass (bit-exact IMBE frames at 8/48 kHz,
   18 dB SNR, 150 ppm, DC offset; NAC filter). Cortex-M4 soft-float link: 29 KB flash, 10.7 KB RAM.
+- tools/kdh_tool.py: KDH package scrambler (checked against the UV-17 Pro V1.18 package) and a dry-run update stream
+  (frames, CRC, handshake) with tests; no serial code. Two package formats exist: the UV-17/18 Pro .kdhx files are a
+  bare scrambled image, the KDH_Bootloader updater expects a 16-byte two-region header. Region 2 is written to the
+  MCU's system-memory config area (per amoxu's UV-5RM notes), so the tool never generates one. Which format the SW-9
+  takes is unknown.

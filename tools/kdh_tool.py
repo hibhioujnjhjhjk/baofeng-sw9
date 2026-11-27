@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 deerhunter062109
+"""KDH bootloader firmware packages and update stream, DRY RUN ONLY.
+
+Written from our notes on the related Baofeng UV-17/18 Pro updater and bootloader (not verified on an SW-9):
+  * package: 1 KB blocks; blocks 0-1 and the last two plain, block i (2 <= i < n-2) XORed with "KDHT" if i % 3 == 1,
+    "RBGI" if i % 3 == 2, plain otherwise; a byte equal to 0x00, 0xFF, the key byte or its inverse is left as is.
+  * two-region container: 16-byte header (0x02, region 1 length, region 2 length big-endian, 7 x 0xFF), region 1
+    (application, flashed at 0x08001000), region 2 (written to the MCU's system-memory config area: never generated
+    here unless given explicitly).
+  * serial: "PROGRAM" + model tag + 0x55 -> ACK 0x06, "UPDATE" -> 0x06, then frames
+    AA cmd arg lenH lenL data crcH crcL EF (CRC-16/XMODEM over cmd..data), each answered by a frame with arg 0x06:
+    0x42 enter boot, 0x01 "BOOTLOADER", 0x04 region 1 block count, 0x03 block (arg = sequence), 0x05 region 2
+    block count, 0x45 end.
+There is deliberately no code that opens a serial port.
+"""
+import argparse
+import struct
+import sys
+
+BLOCK = 1024
+KEYS = (b"KDHT", b"RBGI")
+CMD_ENTER_BOOT, CMD_HANDSHAKE, CMD_DATA, CMD_COUNT1, CMD_COUNT2, CMD_END = 0x42, 0x01, 0x03, 0x04, 0x05, 0x45
+ACK = 0x06
+ERRORS = {0xE1: "handshake code", 0xE2: "checksum", 0xE3: "address", 0xE4: "flash write", 0xE5: "command"}
+
+
+def crc16(data):
+    c = 0
+    for b in data:
+        c ^= b << 8
+        for _ in range(8):
+            c = ((c << 1) ^ 0x1021) if c & 0x8000 else c << 1
+            c &= 0xFFFF
+    return c
+
+
+def frame(cmd, arg=0, data=b""):
+    body = bytes([cmd, arg]) + struct.pack(">H", len(data)) + data
+    return b"\xaa" + body + struct.pack(">H", crc16(body)) + b"\xef"
+
+
+def parse_frame(buf):
+    if len(buf) < 8 or buf[0] != 0xAA:
+        raise ValueError("not a frame")
+    n = struct.unpack(">H", buf[3:5])[0]
+    if len(buf) < 8 + n or buf[7 + n] != 0xEF:
+        raise ValueError("bad length or end byte")
+    if struct.unpack(">H", buf[5 + n:7 + n])[0] != crc16(buf[1:5 + n]):
+        raise ValueError("bad CRC")
+    return buf[1], buf[2], bytes(buf[5:5 + n])
+
+
+def _xor(block, key):
+    out = bytearray(block)
+    for i, x in enumerate(out):
+        k = key[i % 4]
+        if x not in (0, 0xFF, k, k ^ 0xFF):
+            out[i] = x ^ k
+    return bytes(out)
+
+
+def crypt(data):
+    """Scramble or unscramble (the same operation)."""
+    n = (len(data) + BLOCK - 1) // BLOCK
+    out = bytearray()
+    for i in range(n):
+        b = data[i * BLOCK:(i + 1) * BLOCK]
+        if 2 <= i < n - 2 and i % 3 in (1, 2):
+            b = _xor(b, KEYS[i % 3 - 1])
+        out += b
+    return bytes(out)
+
+
+def container(region1, region2=b""):
+    return struct.pack(">BLL", 2, len(region1), len(region2)) + b"\xff" * 7 + region1 + region2
+
+
+def blocks(data):
+    for i in range(0, len(data), BLOCK):
+        yield data[i:i + BLOCK].ljust(BLOCK, b"\xff")
+
+
+def update_stream(pkg, model=b"BFCOLORS"):
+    """Host-to-radio byte stream of one update, as (description, bytes), for a two-region container."""
+    hdr = pkg[:16]
+    if hdr[0] != 2:
+        raise ValueError("not a two-region container")
+    n1, n2 = struct.unpack(">LL", hdr[1:9])
+    r1, r2 = pkg[16:16 + n1], pkg[16 + n1:16 + n1 + n2]
+    out = [("handshake", b"PROGRAM" + model + b"\x55"), ("update", b"UPDATE"),
+           ("enter boot", frame(CMD_ENTER_BOOT)), ("bootloader", frame(CMD_HANDSHAKE, 0, b"BOOTLOADER")),
+           ("region 1 count", frame(CMD_COUNT1, 0, bytes([(n1 + BLOCK - 1) // BLOCK & 0xFF])))]
+    for i, b in enumerate(blocks(r1)):
+        out.append(("region 1 block %d" % i, frame(CMD_DATA, i & 0xFF, b)))
+    if n2:
+        out.append(("region 2 count", frame(CMD_COUNT2, 0, bytes([(n2 + BLOCK - 1) // BLOCK & 0xFF]))))
+        for i, b in enumerate(blocks(r2)):
+            out.append(("region 2 block %d" % i, frame(CMD_DATA, i & 0xFF, b)))
+    out.append(("end", frame(CMD_END)))
+    return out
+
+
+def check_image(img, flash_kb):
+    """A Cortex-M application at 0x08001000: plausible stack pointer and Thumb reset vector."""
+    sp, reset = struct.unpack("<LL", img[:8])
+    problems = []
+    if not 0x20000000 < sp <= 0x20000000 + 128 * 1024:
+        problems.append("stack pointer 0x%08X is not in SRAM" % sp)
+    if not (reset & 1 and 0x08001000 <= reset < 0x08000000 + flash_kb * 1024):
+        problems.append("reset vector 0x%08X is not Thumb code in the application area" % reset)
+    if len(img) > (flash_kb - 4) * 1024:
+        problems.append("%d bytes is more than the %d KB application area" % (len(img), flash_kb - 4))
+    return problems
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("pack", help="application .bin -> scrambled package")
+    p.add_argument("bin"); p.add_argument("out")
+    p.add_argument("--container", action="store_true", help="two-region container (region 1 only)")
+    p.add_argument("--flash-kb", type=int, default=128)
+    p = sub.add_parser("unpack", help="scrambled package -> .bin")
+    p.add_argument("pkg"); p.add_argument("out")
+    p = sub.add_parser("dry-run", help="write the serial byte stream an update would send, and list it")
+    p.add_argument("pkg"); p.add_argument("out"); p.add_argument("--model", default="BFCOLORS")
+    a = ap.parse_args(argv)
+    if a.cmd == "pack":
+        img = open(a.bin, "rb").read()
+        problems = check_image(img, a.flash_kb)
+        for m in problems:
+            print("error:", m, file=sys.stderr)
+        if problems:
+            return 1
+        pkg = crypt(img)
+        open(a.out, "wb").write(container(pkg) if a.container else pkg)
+    elif a.cmd == "unpack":
+        pkg = open(a.pkg, "rb").read()
+        if pkg[0] == 2:
+            n1 = struct.unpack(">L", pkg[1:5])[0]
+            pkg = pkg[16:16 + n1]
+        open(a.out, "wb").write(crypt(pkg))
+    else:
+        steps = update_stream(open(a.pkg, "rb").read(), a.model.encode())
+        with open(a.out, "wb") as f:
+            for name, b in steps:
+                f.write(b)
+                if "block" not in name or name.endswith(" 0"):
+                    print("%-18s %5d bytes  %s" % (name, len(b), b[:12].hex(" ")))
+        print("%d steps, %d bytes; nothing was sent" % (len(steps), sum(len(b) for _, b in steps)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
