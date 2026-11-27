@@ -1,0 +1,30 @@
+# Baofeng SW-9 firmware research (2026-11-27)
+
+## Hardware (FCC ID 2AJGM-SW9 internal photos)
+- Main PCB silkscreen `BF_UV36_V03`; keypad `BF_UV36_KEY_V03`; PTT `BF_UV36_PTT_V01`. Internal codename: UV36 / "UV36PRO".
+- RF transceiver: **FD6818** (marking `FD6818 CS4053XA`), same family as the older UV-17 Pro GPS / UV-18 Pro.
+- Broadcast/SW receiver: Si4732 (per manual).
+- MCU: 48-pin QFN, marking not legible in FCC photos (UV-17 Pro family uses an AT32F415-class part, per OK2MOP).
+- Separate BT module, 2.0" TFT, 2500 mAh BC-36UV battery.
+
+## Software
+- Factory CPS: `Baofeng_UV-29_PRO_SW-9_CPS_v1.6.1.zip` ("BF-UVPROs CPS", .NET, decompiles cleanly with ILSpy).
+- Handshake `PROGRAMCOLORPROU`, radio answers model string `UV36PRO`; same XOR-obfuscated protocol as CHIRP's `baofeng_uv17Pro.py` UV17ProGPS driver.
+- CPS freq limits: 136-174 / 220-260 / 350-400 / 400-520 MHz; 10 zones x 100 ch; power levels 3; GPS forced off for SW-9.
+- CHIRP: no SW-9 model; vendors say use "UV-17ProGPS".
+
+## Firmware status
+- No SW-9 firmware file or updater has been published (Baofeng download page lists CPS/manuals only).
+- No custom/open firmware exists. No open firmware supports FD6818 radios yet (RadioFoundry only lists FD6818 DB25-D batches as untested).
+- Related tooling: amoxu/Baofeng-UV-5RM-5RH-RE (.BF encrypt/decrypt for this vendor's bootloader family), FD6818 programming guide (glaver.org/blog/UV-17/FD6818.pdf).
+
+## Custom-firmware feasibility (sibling UV-17/18 Pro platform, same FD6818 + KDH vendor stack)
+- Leaked factory images `UV17PRO_6818_V1.18`, `UV18PRO_6818_V1.14`, `UV17PRO_401_NRF_V1.11` (.kdhx, amoxu issue #6) decrypt with OK2MOP `bao_fw_tool.py` crypt() (XOR KDHT/RBGI per 1 KB block, blocks 0-1 and last plain). Verified: decrypted blocks disassemble cleanly as Thumb (near-0 invalid opcodes vs 20-60 raw).
+- Image: ~118 KB, vector SP 0x20005C80, reset 0x08001279 -> app at 0x08001000 after a 4 KB KDH bootloader. Peripheral layout STM32F1-style (GPIOA 0x40010800) = AT32F415 class (128 KB flash / 32 KB RAM per OK2MOP).
+- Bootloader (dumped from UV-18 Pro): marker `HWPRO02`, keys `KDHTRBGI`, uses FLASH regs 0x40022000 + unlock keys; sys-bootloader region holds Artery DFU (so Artery MCU confirmed on UV-18 Pro).
+- Update protocol (KDH_Bootloader .NET tool, `BootHelper.cs`/`PackageFmt.cs`): serial, handshake `PROGRAM`+model tag+`U` -> 0x06, `UPDATE` -> 0x06; frames `AA cmd arg lenHi lenLo data crc16(0x1021, over cmd..data) EF`; cmds 0x42 into-boot, 0x01 handshake ("BOOTLOADER"), 0x04 pkg count, 0x03 1 KB data, 0x05 region-2, 0x45 end. Model tag for colour BF radios = `BFCOLORS` (MODELTYPE_BFH802; SW-9 CPS namespace is `BF_H802_CPS`). Only XOR obfuscation, no signature -> unsigned custom images are accepted (OK2MOP ran his own PlatformIO build on a UV-18 Pro this way).
+- Template project: DualTachyon RT-890 OEFW / OEFW-community RT-890 custom firmware (KDH colour radio, AT32F421 + BK4819, flashed through the same bootloader family).
+
+## Risks
+- No SW-9 stock firmware exists publicly; flashing anything erases it. Need a dump first: SWD (ST-Link/Pico, if RDP is off) or a 1 KB-dumper image (loses first 1 KB of app).
+- Wrong image for HW revision -> boots but broken (OK2MOP: UV-18 Pro Max image on UV-18 Pro ran at <10% speed due to missing FM chip). Calibration lives in SPI flash; back it up via CPS first.
