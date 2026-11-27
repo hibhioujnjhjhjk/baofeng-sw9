@@ -32,6 +32,7 @@ py -m pip install bleak
 py tools\ble_probe.py scan
 py tools\ble_probe.py services <address>
 py tools\ble_probe.py probe <address>
+py tools\ble_probe.py backup <address> sw9-settings.bin
 ```
 
-Read-only: it sends only the CPS hello.
+Read-only: hello and read requests only, never a write or an update.

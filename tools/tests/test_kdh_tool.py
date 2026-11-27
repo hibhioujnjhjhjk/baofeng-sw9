@@ -172,3 +172,46 @@ class BlePick(unittest.TestCase):
                 N(uuid="0000ffe0-0000-1000-8000-00805f9b34fb",
                   characteristics=[ch("ffe1", "notify"), ch("ffe2", "write-without-response")])]
         self.assertEqual(ble_probe.pick(svcs), ("ffe2", "ffe1"))
+
+
+class BleBackup(unittest.TestCase):
+    def test_reads_every_range_through_a_fake_radio(self):
+        import asyncio
+        import ble_probe as b
+        mem = {a: bytes((a * 7 + i) & 0xFF for i in range(0x40)) for s, n in b.RANGES for a in range(s, s + n, 0x40)}
+
+        class FakeClient:
+            def __init__(self):
+                self.cb, self.inbuf, self.writes = None, b"", []
+
+            async def start_notify(self, n, cb):
+                self.cb = cb
+
+            async def write_gatt_char(self, w, data, response=False):
+                self.writes.append(data)
+                self.inbuf += data
+                for msg, reply in ((b"PROGRAMCOLORPROU", b"\x06"), (b"F", bytes.fromhex("01360174040005200220026003500400")),
+                                   (b"M", b"UV36PRO"), (b.SEND, b"\x06"), (b"E", b"")):
+                    if self.inbuf == msg:
+                        self.inbuf = b""
+                        for i in range(0, len(reply), 20):
+                            self.cb(None, reply[i:i + 20])
+                if len(self.inbuf) == 4 and self.inbuf[0] == 0x52:
+                    a = self.inbuf[1] << 8 | self.inbuf[2]
+                    r = self.inbuf + b.uncrypt(mem[a])
+                    self.inbuf = b""
+                    for i in range(0, len(r), 20):
+                        self.cb(None, r[i:i + 20])
+
+        cl = FakeClient()
+
+        async def go():
+            link = b.Link(cl, "w", "n")
+            await link.start()
+            return await b.read_settings(link, log=lambda *_: None)
+
+        f, m, img = asyncio.run(go())
+        self.assertEqual(m, b"UV36PRO")
+        self.assertEqual(img, b"".join(mem[a] for a in sorted(mem)))
+        self.assertEqual(len(img), 0x8380)
+        self.assertFalse(any(w[:1] == b"W" for w in cl.writes))
