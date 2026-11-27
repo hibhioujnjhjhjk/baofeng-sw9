@@ -14,6 +14,7 @@ frames and CRC, and a flashing run against a simulated radio, including retries 
 
 ```
 py -m pip install pyserial
+py tools\kdh_tool.py probe COM3                # read-only: does the radio know the updater?
 py tools\kdh_tool.py pack dumper\dumper.bin dumper.kdhx
 py tools\kdh_tool.py send dumper.kdhx COM3        # asks you to type FLASH first
 py tools\recv_dump.py --port COM3 --out sw9-dump  # then power the radio on

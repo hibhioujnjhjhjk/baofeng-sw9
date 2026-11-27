@@ -143,6 +143,15 @@ class Radio:
         if self._read(1)[0] != ACK:
             raise IOError("the radio refused UPDATE")
 
+    def probe(self, model=b"BFCOLORS"):
+        """Only the first handshake step, never UPDATE: does the radio answer this tag? True, False, or the byte."""
+        self.s.write(b"PROGRAM" + model + b"\x55")
+        try:
+            b = self._read(1)[0]
+        except TimeoutError:
+            return False
+        return True if b == ACK else b
+
     def command(self, cmd, arg=0, data=b"", tries=5):
         """Send one frame and wait for its answer. Retries on a checksum complaint."""
         f = frame(cmd, arg, data)
@@ -194,6 +203,8 @@ def main(argv=None):
     p.add_argument("pkg"); p.add_argument("port", help="COM3 on Windows, /dev/ttyUSB0 on Linux")
     p.add_argument("--model", default="BFCOLORS"); p.add_argument("--baud", type=int, default=115200)
     p.add_argument("--yes", action="store_true", help="skip the confirmation prompt")
+    p = sub.add_parser("probe", help="ask the radio if it knows an updater tag; starts no update, writes nothing")
+    p.add_argument("port"); p.add_argument("--model", default="BFCOLORS"); p.add_argument("--baud", type=int, default=115200)
     p = sub.add_parser("dry-run", help="write the serial byte stream an update would send, and list it")
     p.add_argument("pkg"); p.add_argument("out"); p.add_argument("--model", default="BFCOLORS")
     a = ap.parse_args(argv)
@@ -212,6 +223,15 @@ def main(argv=None):
             n1 = struct.unpack(">L", pkg[1:5])[0]
             pkg = pkg[16:16 + n1]
         open(a.out, "wb").write(crypt(pkg))
+    elif a.cmd == "probe":
+        r = Radio(a.port, a.baud).probe(a.model.encode())
+        if r is True:
+            print("%s: the radio acknowledged (0x06). Turn it off and on again before anything else." % a.model)
+        elif r is False:
+            print("%s: no answer (wrong tag, baud or port, or the radio ignores it)" % a.model)
+        else:
+            print("%s: the radio answered 0x%02X, not 0x06" % (a.model, r))
+        return 0
     elif a.cmd == "send":
         pkg = open(a.pkg, "rb").read()
         if pkg[:1] != b"\x02":

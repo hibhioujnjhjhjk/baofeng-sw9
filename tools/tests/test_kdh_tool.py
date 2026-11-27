@@ -146,3 +146,17 @@ class Send(unittest.TestCase):
             self.assertEqual(k.main(["send", f.name, "COM9"]), 1)  # no port is opened
         finally:
             sys.stdin = old
+
+
+class Probe(unittest.TestCase):
+    def test_probe_sends_only_the_first_step(self):
+        r = FakeRadio()
+        self.assertIs(k.Radio(r).probe(), True)
+        self.assertEqual(r.state, "program")  # never got UPDATE
+        self.assertEqual(r.cmds, [])
+
+    def test_probe_silent_radio(self):
+        class Silent:
+            def write(self, d): pass
+            def read(self, n): return b""
+        self.assertIs(k.Radio(Silent()).probe(b"COLORPRO"), False)
