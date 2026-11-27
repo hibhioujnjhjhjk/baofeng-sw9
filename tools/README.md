@@ -24,3 +24,14 @@ Device Manager > Ports shows which COM number the cable is. Nothing else may hav
 
 **`send` overwrites the radio's firmware.** The radio's own bootloader survives, so you can flash again, but there
 is no way back to the stock firmware unless you saved it first.
+
+## Bluetooth (radio in "Bluetooth Data" mode)
+
+```text
+py -m pip install bleak
+py tools\ble_probe.py scan
+py tools\ble_probe.py services <address>
+py tools\ble_probe.py probe <address>
+```
+
+Read-only: it sends only the CPS hello.

@@ -160,3 +160,15 @@ class Probe(unittest.TestCase):
             def write(self, d): pass
             def read(self, n): return b""
         self.assertIs(k.Radio(Silent()).probe(b"COLORPRO"), False)
+
+
+class BlePick(unittest.TestCase):
+    def test_picks_vendor_service_with_write_and_notify(self):
+        import ble_probe
+        from types import SimpleNamespace as N
+        ch = lambda u, *p: N(uuid=u, properties=list(p))
+        svcs = [N(uuid="00001800-0000-1000-8000-00805f9b34fb", characteristics=[ch("2a00", "read", "write")]),
+                N(uuid="0000ff00-0000-1000-8000-00805f9b34fb", characteristics=[ch("ff02", "notify")]),
+                N(uuid="0000ffe0-0000-1000-8000-00805f9b34fb",
+                  characteristics=[ch("ffe1", "notify"), ch("ffe2", "write-without-response")])]
+        self.assertEqual(ble_probe.pick(svcs), ("ffe2", "ffe1"))
