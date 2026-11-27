@@ -39,3 +39,5 @@
 - Upstream build ties `CONFIG_P25` to `CONFIG_DMR=y` (contacts); a lean SW-9 firmware would lift those modules instead.
 - On the DM-32UV the receive tap is the HR_C7000 DMR chip's ADC fed by FD6818 AF; the SW-9 has no DMR chip, so the tap must be an MCU ADC on the FD6818 AF line (wiring unknown; may need a wire mod).
 - Need flat (no de-emphasis, no 300 Hz HPF) discriminator audio from the FD6818. BK4819-class AF type in 0x47 bits 11:8 has non-audio output types; whether one is flat on the FD6818 is unverified.
+- Built (fw/): RadioFoundry P25 RX stack + own glue. Host end-to-end tests pass (bit-exact IMBE frames at 8/48 kHz,
+  18 dB SNR, 150 ppm, DC offset; NAC filter). Cortex-M4 soft-float link: 29 KB flash, 10.7 KB RAM.
