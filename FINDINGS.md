@@ -33,3 +33,9 @@
 - Has an MIT FD6818 driver (`drivers/rf/fd6818`, from DM-32UV/RT10) and ST7789/ST7735 display drivers; platforms only `stm32f4` and `hrc7000`; FM-only boards allowed (`dmr = NULL`).
 - Size check (md380 board, arm-gcc 13.3): FM-only default build 300 KB flash / 132 KB RAM; with APRS, debug link, USB, GPS, crash log, P25/NXDN off: 189 KB flash / 105 KB RAM. An AT32F415-class part (128 KB / 32 KB) can't hold it. Upstream port only works if the SW-9 MCU is much bigger.
 - Upstream clean-room rule: implementers must not read vendor disassembly/decompiled code; facts enter only as prose in `docs/spec/hardware-<b>.md`.
+
+## P25 Phase 1 receive (user goal: P25 P1 RX only, no DMR)
+- RadioFoundry already has it, MIT/ISC: soft C4FM modem (`core/air/air_softmodem.c`, 3.3 KB, any discriminator tap >= 8 kHz), P25 framer/FEC/engine (`core/p25`, `core/fec`), integer IMBE decoder (`core/mbe`). Whole P25 feature incl. TX/encoder ~40 KB flash, ~6.6 KB RAM. Soft modem used 8.5 % CPU on hrc7000 at 8 kHz.
+- Upstream build ties `CONFIG_P25` to `CONFIG_DMR=y` (contacts); a lean SW-9 firmware would lift those modules instead.
+- On the DM-32UV the receive tap is the HR_C7000 DMR chip's ADC fed by FD6818 AF; the SW-9 has no DMR chip, so the tap must be an MCU ADC on the FD6818 AF line (wiring unknown; may need a wire mod).
+- Need flat (no de-emphasis, no 300 Hz HPF) discriminator audio from the FD6818. BK4819-class AF type in 0x47 bits 11:8 has non-audio output types; whether one is flat on the FD6818 is unverified.
