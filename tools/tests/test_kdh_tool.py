@@ -65,3 +65,84 @@ class Kdh(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FakeRadio:
+    """A radio that speaks the protocol, for testing kdh_tool.Radio without hardware."""
+
+    def __init__(self, bad_crc_once=False, error=None):
+        self.rx, self.tx, self.flash, self.cmds = b"", b"", b"", []
+        self.state = "idle"
+        self.bad_crc_once, self.error = bad_crc_once, error
+
+    def write(self, data):
+        self.rx += data
+        while self.rx:
+            if self.state == "idle":
+                if not self.rx.startswith(b"PROGRAM"):
+                    raise AssertionError("expected PROGRAM")
+                if len(self.rx) < 16:
+                    return
+                assert self.rx[7:15] == b"BFCOLORS"
+                self.rx, self.state, self.tx = self.rx[16:], "program", self.tx + bytes([k.ACK])
+            elif self.state == "program":
+                if len(self.rx) < 6:
+                    return
+                assert self.rx[:6] == b"UPDATE"
+                self.rx, self.state, self.tx = self.rx[6:], "boot", self.tx + bytes([k.ACK])
+            else:
+                if len(self.rx) < 8:
+                    return
+                n = struct.unpack(">H", self.rx[3:5])[0]
+                if len(self.rx) < 8 + n:
+                    return
+                cmd, _, data = k.parse_frame(self.rx[:8 + n])
+                self.rx = self.rx[8 + n:]
+                if self.bad_crc_once:
+                    self.bad_crc_once = False
+                    self.tx += k.frame(0xE2, 0)
+                    continue
+                if self.error and cmd == k.CMD_DATA:
+                    self.tx += k.frame(self.error, 0)
+                    continue
+                self.cmds.append(cmd)
+                if cmd == k.CMD_DATA:
+                    self.flash += data
+                self.tx += k.frame(cmd, k.ACK)
+
+    def read(self, n):
+        out, self.tx = self.tx[:n], self.tx[n:]
+        return out
+
+
+class Send(unittest.TestCase):
+    def test_flashes_every_block(self):
+        img = app(2500)
+        r = FakeRadio()
+        k.Radio(r, log=lambda *a, **kw: None).update(k.container(k.crypt(img)))
+        self.assertEqual(r.cmds, [k.CMD_ENTER_BOOT, k.CMD_HANDSHAKE, k.CMD_COUNT1,
+                                  k.CMD_DATA, k.CMD_DATA, k.CMD_DATA, k.CMD_END])
+        self.assertEqual(r.flash[:2500], k.crypt(img))
+        self.assertEqual(r.flash[2500:], b"\xff" * (3 * 1024 - 2500))
+
+    def test_retries_on_checksum_complaint(self):
+        r = FakeRadio(bad_crc_once=True)
+        k.Radio(r, log=lambda *a, **kw: None).update(k.container(k.crypt(app(1024))))
+        self.assertIn(k.CMD_END, r.cmds)
+
+    def test_stops_on_flash_error(self):
+        r = FakeRadio(error=0xE4)
+        with self.assertRaises(IOError) as e:
+            k.Radio(r, log=lambda *a, **kw: None).update(k.container(k.crypt(app(1024))))
+        self.assertIn("flash write", str(e.exception))
+
+    def test_send_needs_confirmation(self):
+        import io
+        import tempfile
+        with tempfile.NamedTemporaryFile(suffix=".bin", delete=False) as f:
+            f.write(k.crypt(app(1024)))
+        old, sys.stdin = sys.stdin, io.StringIO("no\n")
+        try:
+            self.assertEqual(k.main(["send", f.name, "COM9"]), 1)  # no port is opened
+        finally:
+            sys.stdin = old

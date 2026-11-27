@@ -13,7 +13,7 @@ Written from our notes on the related Baofeng UV-17/18 Pro updater and bootloade
     AA cmd arg lenH lenL data crcH crcL EF (CRC-16/XMODEM over cmd..data), each answered by a frame with arg 0x06:
     0x42 enter boot, 0x01 "BOOTLOADER", 0x04 region 1 block count, 0x03 block (arg = sequence), 0x05 region 2
     block count, 0x45 end.
-There is deliberately no code that opens a serial port.
+`send` writes to a serial port; everything else is offline.
 """
 import argparse
 import struct
@@ -115,6 +115,72 @@ def check_image(img, flash_kb):
     return problems
 
 
+class Radio:
+    """The updater side of the protocol over a serial port (pyserial), or any object with read/write/timeout."""
+
+    def __init__(self, port, baud=115200, log=print):
+        if hasattr(port, "read"):
+            self.s = port
+        else:
+            import serial  # pyserial
+            self.s = serial.Serial(port, baud, timeout=2)
+        self.log = log
+
+    def _read(self, n):
+        buf = b""
+        while len(buf) < n:
+            c = self.s.read(n - len(buf))
+            if not c:
+                raise TimeoutError("no answer from the radio (read %d of %d bytes)" % (len(buf), n))
+            buf += c
+        return buf
+
+    def handshake(self, model=b"BFCOLORS"):
+        self.s.write(b"PROGRAM" + model + b"\x55")
+        if self._read(1)[0] != ACK:
+            raise IOError("the radio did not answer the handshake: wrong model tag?")
+        self.s.write(b"UPDATE")
+        if self._read(1)[0] != ACK:
+            raise IOError("the radio refused UPDATE")
+
+    def command(self, cmd, arg=0, data=b"", tries=5):
+        """Send one frame and wait for its answer. Retries on a checksum complaint."""
+        f = frame(cmd, arg, data)
+        for attempt in range(tries):
+            self.s.write(f)
+            head = self._read(5)
+            n = struct.unpack(">H", head[3:5])[0]
+            rcmd, rarg, _ = parse_frame(head + self._read(n + 3))
+            if rarg == ACK:
+                return
+            if rcmd == 0xE2:  # checksum: the radio asks for the frame again
+                self.log("  checksum complaint, resending (%d)" % (attempt + 1))
+                continue
+            raise IOError("the radio reported a %s error (0x%02X)" % (ERRORS.get(rcmd, "unknown"), rcmd))
+        raise IOError("gave up after %d checksum errors" % tries)
+
+    def update(self, pkg, model=b"BFCOLORS"):
+        hdr = pkg[:16]
+        if hdr[0] != 2:
+            raise ValueError("not a two-region container")
+        n1, n2 = struct.unpack(">LL", hdr[1:9])
+        r1, r2 = pkg[16:16 + n1], pkg[16 + n1:16 + n1 + n2]
+        self.log("handshake")
+        self.handshake(model)
+        self.command(CMD_ENTER_BOOT)
+        self.command(CMD_HANDSHAKE, 0, b"BOOTLOADER")
+        parts = [(CMD_COUNT1, r1)] + ([(CMD_COUNT2, r2)] if n2 else [])
+        for count_cmd, data in parts:
+            nblk = (len(data) + BLOCK - 1) // BLOCK
+            self.command(count_cmd, 0, bytes([nblk & 0xFF]))
+            for i, b in enumerate(blocks(data)):
+                self.command(CMD_DATA, i & 0xFF, b)
+                self.log("\r  block %d of %d" % (i + 1, nblk), end="", flush=True)
+            self.log("")
+        self.command(CMD_END)
+        self.log("done; the radio restarts into the new firmware")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -124,6 +190,10 @@ def main(argv=None):
     p.add_argument("--flash-kb", type=int, default=128)
     p = sub.add_parser("unpack", help="scrambled package -> .bin")
     p.add_argument("pkg"); p.add_argument("out")
+    p = sub.add_parser("send", help="WRITES TO THE RADIO: flash a package over the programming cable")
+    p.add_argument("pkg"); p.add_argument("port", help="COM3 on Windows, /dev/ttyUSB0 on Linux")
+    p.add_argument("--model", default="BFCOLORS"); p.add_argument("--baud", type=int, default=115200)
+    p.add_argument("--yes", action="store_true", help="skip the confirmation prompt")
     p = sub.add_parser("dry-run", help="write the serial byte stream an update would send, and list it")
     p.add_argument("pkg"); p.add_argument("out"); p.add_argument("--model", default="BFCOLORS")
     a = ap.parse_args(argv)
@@ -142,6 +212,19 @@ def main(argv=None):
             n1 = struct.unpack(">L", pkg[1:5])[0]
             pkg = pkg[16:16 + n1]
         open(a.out, "wb").write(crypt(pkg))
+    elif a.cmd == "send":
+        pkg = open(a.pkg, "rb").read()
+        if pkg[:1] != b"\x02":
+            print("bare image, wrapping it as a single region")
+            pkg = container(pkg)
+        n1 = struct.unpack(">L", pkg[1:5])[0]
+        print("about to overwrite the radio's firmware from 0x08001000 with %d bytes (%s) on %s."
+              % (n1, a.pkg, a.port))
+        print("Make sure the radio is on, fully charged and plugged in. Do not unplug it until this finishes.")
+        if not a.yes and input("type FLASH to go ahead: ").strip() != "FLASH":
+            print("nothing sent")
+            return 1
+        Radio(a.port, a.baud).update(pkg, a.model.encode())
     else:
         steps = update_stream(open(a.pkg, "rb").read(), a.model.encode())
         with open(a.out, "wb") as f:
