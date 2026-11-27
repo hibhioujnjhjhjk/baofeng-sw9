@@ -32,10 +32,18 @@ void sw9_host_put(uint8_t b);
 #define UART_APB2	1		// USART1 is on APB2, USART2/3 on APB1
 #endif
 #ifndef UART_CLK_HZ
-#define UART_CLK_HZ	8000000u	// after reset the chip runs from its internal 8 MHz oscillator
+#define UART_CLK_HZ	8000000u	// the internal oscillator, which the dumper switches back to
 #endif
+#define RCC_CR		REG32(RCC_BASE + 0x00)
+#define RCC_CFGR	REG32(RCC_BASE + 0x04)
 #ifndef UART_BAUD
 #define UART_BAUD	115200u
+#endif
+#ifndef SYSMEM_BASE
+#define SYSMEM_BASE	0x1FFFAC00u	// as on the UV-18 Pro
+#endif
+#ifndef SYSMEM_LEN
+#define SYSMEM_LEN	(18 * 1024u)
 #endif
 #ifndef TX_PORT
 #define TX_PORT		'A'

@@ -9,7 +9,7 @@
 
 #define FLASH_KB	64
 static uint32_t junk;
-static uint8_t flash[FLASH_KB * 1024], sysmem[0x1FFFF7E0 - 0x1FFFE400], info[256];
+static uint8_t flash[FLASH_KB * 1024], sysmem[SYSMEM_LEN], usd[256], info[256];
 static FILE *out;
 
 uint32_t *sw9_host_reg(uint32_t addr)
@@ -17,12 +17,21 @@ uint32_t *sw9_host_reg(uint32_t addr)
 	static uint32_t sr = 1u << 7;	// TXE always set
 	if (addr >= 0x08000000 && addr < 0x08000000 + sizeof(flash))
 		return (uint32_t *)(flash + (addr - 0x08000000));
-	if (addr >= 0x1FFFE400 && addr < 0x1FFFE400 + sizeof(sysmem))
-		return (uint32_t *)(sysmem + (addr - 0x1FFFE400));
+	if (addr >= SYSMEM_BASE && addr < SYSMEM_BASE + sizeof(sysmem))
+		return (uint32_t *)(sysmem + (addr - SYSMEM_BASE));
+	if (addr >= 0x1FFFF800 && addr < 0x1FFFF800 + sizeof(usd))
+		return (uint32_t *)(usd + (addr - 0x1FFFF800));
 	if (addr >= 0x1FFFF7E0 && addr < 0x1FFFF7E0 + sizeof(info))
 		return (uint32_t *)(info + (addr - 0x1FFFF7E0));
+	static uint32_t rcc_cr, rcc_cfgr;
 	if (addr == UART_BASE)
 		return &sr;
+	if (addr == RCC_BASE) {
+		rcc_cr |= 1u << 1;	// HSIRDY
+		return &rcc_cr;
+	}
+	if (addr == RCC_BASE + 4)
+		return &rcc_cfgr;
 	return &junk;
 }
 void sw9_host_put(uint8_t b) { fputc(b, out); }

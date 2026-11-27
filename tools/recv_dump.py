@@ -13,7 +13,8 @@ import sys
 
 from kdh_tool import crc16
 
-REGIONS = ((0x08000000, "flash"), (0x1FFFE400, "sysmem"), (0x1FFFF7E0, "info"))
+REGIONS = ((0x08000000, "flash"), (0x1FFFAC00, "sysmem"), (0x1FFFF7E0, "info"),
+           (0x1FFFF800, "usd"))
 
 
 def parse(stream):

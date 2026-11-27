@@ -9,6 +9,19 @@
 // ending with "SW9DONE.". tools/recv_dump.py turns that back into .bin files.
 #include "dumper.h"
 
+// Back to the internal oscillator, undivided, so the baud rate is known whatever the bootloader left running
+static void clock_reset(void)
+{
+	RCC_CR |= 1u << 0;			// HSION
+	while (!(RCC_CR & (1u << 1)))		// HSIRDY
+		;
+	RCC_CFGR &= ~3u;			// system clock = HSI
+	while (RCC_CFGR & (3u << 2))
+		;
+	RCC_CFGR &= ~0x3FF0u;			// AHB, APB1, APB2 prescalers = 1
+	RCC_CR &= ~(1u << 24);			// PLL off
+}
+
 static void uart_init(void)
 {
 	RCC_APB2ENR |= 1u << (2 + (TX_PORT - 'A'));	// the port's clock
@@ -67,6 +80,7 @@ static void region(uint32_t addr, uint32_t len)
 
 int main_dumper(void)
 {
+	clock_reset();
 	uart_init();
 	for (const char *p = "SW9DUMP1"; *p; p++)
 		put((uint8_t)*p);
@@ -75,9 +89,11 @@ int main_dumper(void)
 	if (kb < 16 || kb > 1024)
 		kb = 128;
 	region(0x08000000, kb * 1024);		// the bootloader and the stock firmware
-	// last, as it may not exist on this chip (a fault here hangs the dumper, after the flash is out): the
-	// system-memory area the updater's region 2 writes to, up to the chip ID block
-	region(0x1FFFE400, 0x1FFFF7E0 - 0x1FFFE400);
+	// Last, because a region this chip doesn't have faults and hangs the dumper, by which point the flash is
+	// already out: the system memory (the updater's second region lives here; 0x1FFFAC00 on the UV-18 Pro,
+	// 0x1FFFE400 on the UV-5RM) and the user system data at 0x1FFFF800
+	region(SYSMEM_BASE, SYSMEM_LEN);
+	region(0x1FFFF800, 256);
 	for (const char *p = "SW9DONE."; *p; p++)
 		put((uint8_t)*p);
 #ifndef SW9_HOST

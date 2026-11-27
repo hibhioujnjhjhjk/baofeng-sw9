@@ -46,7 +46,7 @@
   bare scrambled image, the KDH_Bootloader updater expects a 16-byte two-region header. Region 2 is written to the
   MCU's system-memory config area (per amoxu's UV-5RM notes), so the tool never generates one. Which format the SW-9
   takes is unknown.
-- dumper/: 456-byte on-chip flash dumper (UART, CRC-checked records) + tools/recv_dump.py, for a read-protected MCU.
-  Host-tested against a fake chip. UART base/pin and MCU are guesses until the board is traced.
+- dumper/: 516-byte on-chip flash dumper (UART, CRC-checked records) + tools/recv_dump.py, for a read-protected MCU.
+  Host-tested against a fake chip. Defaults from the UV-18 Pro dumper (USART1 PA9/PA10, sysmem 0x1FFFAC00, bare .kdhx); unconfirmed on an SW-9.
 - backup/: read-only SWD backup for a Raspberry Pi 400 (bcm2835gpio, peripheral base 0xFE000000, OpenOCD 0.12+).
   Config parses; untested on hardware. Debian's OpenOCD 0.11 has no `adapter gpio` syntax, 0.12 is in Bookworm.
