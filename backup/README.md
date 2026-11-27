@@ -51,5 +51,4 @@ saves `sw9-backup-<date>.tar.gz`. Copy that file off the Pi and send me the prin
 ## If it says read protection is on
 
 Stop. Don't run any "unlock" or "erase" command: on these chips, turning protection off erases the whole flash,
-which is the thing we're trying to save. Send me the output; there are other ways (the SWD-pins-from-the-updater
-method).
+which is the thing we're trying to save. Send me the output and we'll pick another route.
