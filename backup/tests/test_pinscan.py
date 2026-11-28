@@ -97,11 +97,20 @@ class Swd(unittest.TestCase):
             return R("Info : SWD DPIDR 0x2ba01477\n" if hit else "Error: no target\n")
         g = Gpio(FakePads({1: "gnd", 2: "float", 3: "3v3", 4: "3v3"}))
         self.assertEqual(ps.swd(g, run=run, log=lambda m: None, settle=0), [(2, 4, "0x2ba01477")])
-        self.assertEqual(len(calls), 6)
+        self.assertEqual(len(calls), 3)  # middle pads 2/3 first, stops at the hit
         gnd = ps.PADS[1][0]
         self.assertFalse(any(" %d -chip" % gnd in c for c in calls))
         for c in calls:
             self.assertNotIn("flash", c)
+
+    def test_middle_pads_first_far_end_last(self):
+        self.assertEqual(ps.pair_order([1]), [(2, 3), (3, 2), (2, 4), (3, 4), (4, 2), (4, 3)])
+        self.assertEqual(ps.pair_order([4])[:2], [(2, 3), (3, 2)])
+
+    def test_swclk_pulldown_reading_low_is_not_ground(self):
+        lv = {1: "HIGH", 2: "HIGH", 3: "LOW", 4: "LOW"}
+        self.assertEqual(ps.pick_ground(lv), [4])
+        self.assertEqual(ps.pick_ground({1: "LOW", 2: "HIGH", 3: "HIGH", 4: "LOW"}), [1, 4])
 
     def test_no_clear_ground_drives_nothing(self):
         calls = []

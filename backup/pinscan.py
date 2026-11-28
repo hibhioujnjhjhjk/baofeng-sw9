@@ -123,32 +123,53 @@ dap create chip.dap -chain-position chip.cpu
 """
 
 
+def pick_ground(lv):
+    """The LOW pad. Two LOWs are accepted only as an end pad plus a middle one: SWCLK's internal pull-down
+    can read LOW, and 4-pad SWD headers put GND at an end."""
+    low = [p for p, c in lv.items() if c.startswith("LOW")]
+    if len(low) == 2:
+        ends = [p for p in low if p in (min(PADS), max(PADS))]
+        if len(ends) == 1:
+            return ends
+    return low
+
+
+def pair_order(gnd):
+    """Most likely first: with GND at one end, the opposite end is usually VCC and the middle two are data.
+    Trying fewer pairs means less time driving a pad that might be the radio's 3.3 V rail."""
+    pads = [p for p in PADS if p not in gnd]
+    pairs = [(c, d) for c in pads for d in pads if c != d]
+    if len(gnd) == 1 and gnd[0] in (min(PADS), max(PADS)):
+        far = max(PADS) if gnd[0] == min(PADS) else min(PADS)
+        pairs.sort(key=lambda cd: far in cd)
+    return pairs
+
+
 def swd(g, run=subprocess.run, log=print, settle=0.02, force=False):
-    """Ground pads are never driven: that would short a Pi output to the radio's ground."""
+    """Ground pads are never driven: that would short a Pi output to the radio's ground.
+    Stops at the first pair that answers."""
     lv = levels(g, log=log, settle=settle)
-    gnd = [p for p, c in lv.items() if c.startswith("LOW")]
+    gnd = pick_ground(lv)
     if len(gnd) != 1 and not force:
         log("expected exactly one LOW (ground) pad, got %d: check the wiring, nothing driven" % len(gnd))
         return []
     found = []
-    for clk in PADS:
-        for dio in PADS:
-            if clk == dio or clk in gnd or dio in gnd:
-                continue
-            with tempfile.NamedTemporaryFile("w", suffix=".cfg", delete=False) as f:
-                f.write(OCD.format(clk=PADS[clk][0], dio=PADS[dio][0]))
-            try:
-                r = run(["sudo", "openocd", "-f", f.name, "-c", "init; shutdown"],
-                        capture_output=True, text=True, timeout=20)
-                text = (r.stdout or "") + (r.stderr or "")
-            except subprocess.TimeoutExpired:
-                text = ""
-            finally:
-                os.unlink(f.name)
-            m = re.search(r"DPIDR (0x[0-9a-fA-F]+)", text)
-            log("SWCLK=pad %d SWDIO=pad %d: %s" % (clk, dio, "FOUND, debug ID " + m.group(1) if m else "nothing"))
-            if m:
-                found.append((clk, dio, m.group(1)))
+    for clk, dio in pair_order(gnd):
+        with tempfile.NamedTemporaryFile("w", suffix=".cfg", delete=False) as f:
+            f.write(OCD.format(clk=PADS[clk][0], dio=PADS[dio][0]))
+        try:
+            r = run(["sudo", "openocd", "-f", f.name, "-c", "init; shutdown"],
+                    capture_output=True, text=True, timeout=20)
+            text = (r.stdout or "") + (r.stderr or "")
+        except subprocess.TimeoutExpired:
+            text = ""
+        finally:
+            os.unlink(f.name)
+        m = re.search(r"DPIDR (0x[0-9a-fA-F]+)", text)
+        log("SWCLK=pad %d SWDIO=pad %d: %s" % (clk, dio, "FOUND, debug ID " + m.group(1) if m else "nothing"))
+        if m:
+            found.append((clk, dio, m.group(1)))
+            break
     if not found:
         log("no pair answered: the pads may be UART, or the debug port is disabled")
     return found
