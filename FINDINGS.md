@@ -61,3 +61,5 @@
 - Main PCB `BF_UV36_V03`, dated 2025-02-24. MCU is a 48-pin QFN next to crystal "R24 A9C4"; its top marking is blank or scratched in the photos. 8-pin SOIC "516A-UGLI 542" is near it.
 - Back side, behind the MCU, next to the display FPC: an outlined row of 4 square test pads, no parts. The pads show pogo-pin scuffs, which suggests factory programming (SWD or UART). Pinout not yet measured.
 - Close-ups: the MCU is a 48-pin QFN (12 pins/side) with no marking at all on top (blank or sanded), so its make can only come from its SWD debug ID. The 8-pin chip in the shielded bay above it is a 3PEAK LM2904B dual op-amp (audio stage; candidate for the RX audio/discriminator path to check later). SOT-23-5 "VKZB" near the MCU is likely its regulator; SOT-23-6 "169 546" sits next to the op-amp.
+- Manual (owner read-through): the only programming method documented is wireless (Bluetooth); no wired CPS programming is mentioned. Consistent with the silent side jack. The 4-pad header is the likely factory firmware path.
+- The USB-C port is on the battery pack (charging only), so it can't reach the radio's MCU.
