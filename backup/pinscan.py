@@ -3,12 +3,12 @@
 # Copyright (c) 2026 deerhunter062109
 """Find which of the SW-9's 4 test pads is GND, power, SWD or UART, using only a Raspberry Pi 400.
 
-Every pad goes to the Pi through its own 4.7k-22k resistor. Pi GND goes to the radio's antenna connector metal.
+Best: every pad goes to the Pi through its own 4.7k-22k resistor. Without them, a pad at battery voltage can\ndamage the Pi; the owner may accept that risk. Pi GND goes to the radio's antenna connector metal.
 Never connect the Pi's 3.3 V or 5 V pins. Nothing here writes to the radio's memory.
 
   python3 pinscan.py levels     # radio on: which pads sit high, low or float
   python3 pinscan.py watch      # power-cycle the radio while it runs: which pads toggle (UART TX)
-  python3 pinscan.py swd        # tries every pad pair as SWCLK/SWDIO, reads only the chip's debug ID
+  python3 pinscan.py swd        # skips the GND pad, tries the other pads as SWCLK/SWDIO, reads only the chip's debug ID
 """
 import argparse, mmap, os, re, struct, subprocess, sys, tempfile, time
 
@@ -100,11 +100,17 @@ dap create chip.dap -chain-position chip.cpu
 """
 
 
-def swd(run=subprocess.run, log=print):
+def swd(g, run=subprocess.run, log=print, settle=0.02, force=False):
+    """Ground pads are never driven: that would short a Pi output to the radio's ground."""
+    lv = levels(g, log=log, settle=settle)
+    gnd = [p for p, c in lv.items() if c.startswith("LOW")]
+    if len(gnd) != 1 and not force:
+        log("expected exactly one LOW (ground) pad, got %d: check the wiring, nothing driven" % len(gnd))
+        return []
     found = []
     for clk in PADS:
         for dio in PADS:
-            if clk == dio:
+            if clk == dio or clk in gnd or dio in gnd:
                 continue
             with tempfile.NamedTemporaryFile("w", suffix=".cfg", delete=False) as f:
                 f.write(OCD.format(clk=PADS[clk][0], dio=PADS[dio][0]))
@@ -130,11 +136,11 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("levels")
     p = sub.add_parser("watch"); p.add_argument("--seconds", type=int, default=20)
-    sub.add_parser("swd")
+    p = sub.add_parser("swd"); p.add_argument("--force", action="store_true", help="scan even without one clear GND pad")
     a = ap.parse_args(argv)
-    if a.cmd == "swd":
-        return 0 if swd() else 1
     g = Gpio()
+    if a.cmd == "swd":
+        return 0 if swd(g, force=a.force) else 1
     if a.cmd == "levels":
         levels(g)
     else:

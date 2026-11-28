@@ -71,13 +71,22 @@ class Swd(unittest.TestCase):
         calls = []
         def run(cmd, **kw):
             cfg = open(cmd[3]).read()
-            calls.append(cmd)
+            calls.append(cfg)
             hit = "swclk %d " % ps.PADS[2][0] in cfg and "swdio %d " % ps.PADS[4][0] in cfg
             return R("Info : SWD DPIDR 0x2ba01477\n" if hit else "Error: no target\n")
-        self.assertEqual(ps.swd(run=run, log=lambda m: None), [(2, 4, "0x2ba01477")])
-        self.assertEqual(len(calls), 12)
+        g = Gpio(FakePads({1: "gnd", 2: "float", 3: "3v3", 4: "3v3"}))
+        self.assertEqual(ps.swd(g, run=run, log=lambda m: None, settle=0), [(2, 4, "0x2ba01477")])
+        self.assertEqual(len(calls), 6)
+        gnd = ps.PADS[1][0]
+        self.assertFalse(any(" %d -chip" % gnd in c for c in calls))
         for c in calls:
-            self.assertNotIn("flash", " ".join(c))
+            self.assertNotIn("flash", c)
+
+    def test_no_clear_ground_drives_nothing(self):
+        calls = []
+        g = Gpio(FakePads({p: "float" for p in ps.PADS}))
+        self.assertEqual(ps.swd(g, run=lambda *a, **k: calls.append(a), log=lambda m: None, settle=0), [])
+        self.assertEqual(calls, [])
 
 
 if __name__ == "__main__":
