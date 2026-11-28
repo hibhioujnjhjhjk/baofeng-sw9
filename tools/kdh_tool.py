@@ -190,6 +190,21 @@ class Radio:
         self.log("done; the radio restarts into the new firmware")
 
 
+def loopback(s, log=print):
+    """Send a test pattern and report what comes back. 0 if it echoed exactly."""
+    msg = b"SW9 loopback 0123456789\x55\xaa"
+    s.reset_input_buffer() if hasattr(s, "reset_input_buffer") else None
+    s.write(msg)
+    got = s.read(len(msg))
+    log("sent     " + msg.hex(" "))
+    log("received " + (got.hex(" ") if got else "nothing"))
+    if got == msg:
+        log("OK: the cable's USB chip, TX and RX lines all work")
+        return 0
+    log("FAIL: nothing came back, or it came back garbled")
+    return 1
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -205,6 +220,8 @@ def main(argv=None):
     p.add_argument("--yes", action="store_true", help="skip the confirmation prompt")
     p = sub.add_parser("probe", help="ask the radio if it knows an updater tag; starts no update, writes nothing")
     p.add_argument("port"); p.add_argument("--model", default="BFCOLORS"); p.add_argument("--baud", type=int, default=115200)
+    p = sub.add_parser("loopback", help="cable check, radio unplugged: bridge the two plug tips and see if bytes come back")
+    p.add_argument("port"); p.add_argument("--baud", type=int, default=115200)
     p = sub.add_parser("dry-run", help="write the serial byte stream an update would send, and list it")
     p.add_argument("pkg"); p.add_argument("out"); p.add_argument("--model", default="BFCOLORS")
     a = ap.parse_args(argv)
@@ -232,6 +249,8 @@ def main(argv=None):
         else:
             print("%s: the radio answered 0x%02X, not 0x06" % (a.model, r))
         return 0
+    elif a.cmd == "loopback":
+        return loopback(Radio(a.port, a.baud).s)
     elif a.cmd == "send":
         pkg = open(a.pkg, "rb").read()
         if pkg[:1] != b"\x02":

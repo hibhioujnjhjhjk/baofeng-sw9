@@ -162,6 +162,21 @@ class Probe(unittest.TestCase):
         self.assertIs(k.Radio(Silent()).probe(b"COLORPRO"), False)
 
 
+class Loopback(unittest.TestCase):
+    def test_bridged_cable_echoes(self):
+        class Wire:
+            buf = b""
+            def write(self, d): self.buf += d
+            def read(self, n): out, self.buf = self.buf[:n], self.buf[n:]; return out
+        self.assertEqual(k.loopback(Wire(), log=lambda m: None), 0)
+
+    def test_dead_cable(self):
+        class Dead:
+            def write(self, d): pass
+            def read(self, n): return b""
+        self.assertEqual(k.loopback(Dead(), log=lambda m: None), 1)
+
+
 class BlePick(unittest.TestCase):
     def test_picks_vendor_service_with_write_and_notify(self):
         import ble_probe
