@@ -56,3 +56,7 @@
 - Updater mode: hold SK1 + SK2 at power-on, screen shows "UPDATE...". BLE is off in this mode.
 - Side 2-pin Kenwood jack, CH340 cable proven on UV-5R/880S/DM-32 (and RadioFoundry flash): no answer from the factory CPS or `kdh_tool probe`, in normal mode (COLORPRO) or updater mode (COLORPRO, BFCOLORS at 115200, 57600, 9600). TIDRADIO TD-BL-2 BLE dongle (data chars ff01/ff02; ff21/ff22 is the dongle's own channel) also gets no answer in normal mode.
 - Conclusion: the side jack appears to carry no serial, so the bootloader's wired port is internal. Next is opening the radio for UART/SWD pads.
+
+## Board inspection (2026-11-27, photos)
+- Main PCB `BF_UV36_V03`, dated 2025-02-24. MCU is a 48-pin QFN next to crystal "R24 A9C4"; its top marking is blank or scratched in the photos. 8-pin SOIC "516A-UGLI 542" is near it.
+- Back side, behind the MCU, next to the display FPC: an outlined row of 4 square test pads, no parts. The pads show pogo-pin scuffs, which suggests factory programming (SWD or UART). Pinout not yet measured.
