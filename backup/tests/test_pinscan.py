@@ -84,6 +84,15 @@ class Watch(unittest.TestCase):
         self.assertEqual(edges[3], 3)
         self.assertEqual(edges[1], 0)
 
+    def test_pulls_pads_while_watching_then_releases(self):
+        g = ps.Gpio(bytearray(4096))
+        pulls = []
+        g.input = lambda gp, pull="none": pulls.append(pull)
+        g.levels = lambda: 0
+        t = iter(range(100))
+        ps.watch(g, seconds=3, log=lambda m: None, clock=lambda: next(t), pull="up")
+        self.assertEqual(pulls, ["up"] * 4 + ["none"] * 4)
+
 
 class Swd(unittest.TestCase):
     def test_finds_the_pair(self):

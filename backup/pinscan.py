@@ -74,24 +74,34 @@ def levels(g, log=print, settle=0.02):
     return out
 
 
-def watch(g, seconds=20, log=print, clock=time.monotonic):
+def watch(g, seconds=20, log=print, clock=time.monotonic, pull="down"):
+    """With pull "none" an undriven pad picks up noise; a pull keeps it quiet so only real signals toggle."""
     for gp, _ in PADS.values():
-        g.input(gp, "none")
+        g.input(gp, pull)
     mask = sum(1 << gp for gp, _ in PADS.values())
     edges = {pad: 0 for pad in PADS}
+    span = {}
     last = g.levels() & mask
-    log("watching %ds: turn the radio off and on (normal start, then the UPDATE screen) now" % seconds)
-    end = clock() + seconds
-    while clock() < end:
+    log("watching %ds, pull %s: turn the radio off and on (normal start, then the UPDATE screen) now" % (seconds, pull))
+    start = clock()
+    end = start + seconds
+    while True:
+        t = clock()
+        if t >= end:
+            break
         now = g.levels() & mask
         ch = now ^ last
         if ch:
             for pad, (gp, _) in PADS.items():
                 if ch >> gp & 1:
                     edges[pad] += 1
+                    span[pad] = (span.get(pad, (t - start,))[0], t - start)
             last = now
+    for gp, _ in PADS.values():
+        g.input(gp, "none")
     for pad, (gp, pin) in PADS.items():
-        log("pad %d (Pi pin %2d): %6d changes, ends %s" % (pad, pin, edges[pad], "high" if last >> gp & 1 else "low"))
+        when = " (first at %.1fs, last at %.1fs)" % span[pad] if pad in span else ""
+        log("pad %d (Pi pin %2d): %6d changes, ends %s%s" % (pad, pin, edges[pad], "high" if last >> gp & 1 else "low", when))
     return edges
 
 
@@ -189,6 +199,7 @@ def main(argv=None):
     sub.add_parser("header", help="radio unplugged: jumper pin 11 to pin 13, checks you counted the header right")
     sub.add_parser("levels")
     p = sub.add_parser("watch"); p.add_argument("--seconds", type=int, default=20)
+    p.add_argument("--pull", choices=sorted(PULL), default="down")
     p = sub.add_parser("swd"); p.add_argument("--force", action="store_true", help="scan even without one clear GND pad")
     p.add_argument("--pair", action="append", type=lambda v: tuple(int(x) for x in v.split(",")),
                    help="CLK,DIO pad numbers to try, e.g. --pair 2,1 (repeatable); skips the GND check")
@@ -201,7 +212,7 @@ def main(argv=None):
     if a.cmd == "levels":
         levels(g)
     else:
-        watch(g, a.seconds)
+        watch(g, a.seconds, pull=a.pull)
     return 0
 
 
