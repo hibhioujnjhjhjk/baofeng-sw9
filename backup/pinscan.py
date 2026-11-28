@@ -17,6 +17,7 @@ import argparse, mmap, os, re, struct, subprocess, sys, tempfile, time
 PADS = {1: (11, 23), 2: (25, 22), 3: (18, 12), 4: (24, 18)}
 GPSET0, GPCLR0, GPLEV0, PUPDN0 = 0x1C, 0x28, 0x34, 0xE4          # BCM2711 level register, pull-control registers (2 bits per pin)
 PULL = {"none": 0, "up": 1, "down": 2}
+NO_DRIVE = {3: "keyed the transmitter when driven (PTT line?)", 4: "reacts to the PTT key"}
 
 
 class Gpio:
@@ -74,7 +75,7 @@ def levels(g, log=print, settle=0.02):
     return out
 
 
-def watch(g, seconds=20, log=print, clock=time.monotonic, pull="down"):
+def watch(g, seconds=20, log=print, clock=time.monotonic, pull="down", trace=False, max_trace=300):
     """With pull "none" an undriven pad picks up noise; a pull keeps it quiet so only real signals toggle."""
     for gp, _ in PADS.values():
         g.input(gp, pull)
@@ -95,6 +96,8 @@ def watch(g, seconds=20, log=print, clock=time.monotonic, pull="down"):
             for pad, (gp, _) in PADS.items():
                 if ch >> gp & 1:
                     edges[pad] += 1
+                    if trace and sum(edges.values()) <= max_trace:
+                        log("%7.3fs pad %d -> %s" % (t - start, pad, "high" if now >> gp & 1 else "low"))
                     span[pad] = (span.get(pad, (t - start,))[0], t - start)
             last = now
     for gp, _ in PADS.values():
@@ -155,9 +158,10 @@ def pair_order(gnd):
     return pairs
 
 
-def swd(g, run=subprocess.run, log=print, settle=0.02, force=False, pairs=None, verbose=False):
+def swd(g, run=subprocess.run, log=print, settle=0.02, force=False, pairs=None, verbose=False, no_drive=None):
     """Ground pads are never driven: that would short a Pi output to the radio's ground.
     `pairs` limits the scan to given (SWCLK, SWDIO) pads. Stops at the first pair that answers."""
+    no_drive = NO_DRIVE if no_drive is None else no_drive
     lv = levels(g, log=log, settle=settle)
     gnd = pick_ground(lv)
     if pairs:
@@ -171,6 +175,10 @@ def swd(g, run=subprocess.run, log=print, settle=0.02, force=False, pairs=None, 
         return []
     else:
         pairs = pair_order(gnd)
+    for cd in [cd for cd in pairs if set(cd) & set(no_drive)]:
+        bad = min(set(cd) & set(no_drive))
+        log("SWCLK=pad %d SWDIO=pad %d: skipped, pad %d %s" % (cd + (bad, no_drive[bad])))
+    pairs = [cd for cd in pairs if not set(cd) & set(no_drive)]
     found = []
     for clk, dio in pairs:
         with tempfile.NamedTemporaryFile("w", suffix=".cfg", delete=False) as f:
@@ -203,6 +211,7 @@ def main(argv=None):
     sub.add_parser("levels")
     p = sub.add_parser("watch"); p.add_argument("--seconds", type=int, default=20)
     p.add_argument("--pull", choices=sorted(PULL), default="down")
+    p.add_argument("--trace", action="store_true", help="print every change with its time")
     p = sub.add_parser("swd"); p.add_argument("--force", action="store_true", help="scan even without one clear GND pad")
     p.add_argument("--pair", action="append", type=lambda v: tuple(int(x) for x in v.split(",")),
                    help="CLK,DIO pad numbers to try, e.g. --pair 2,1 (repeatable); skips the GND check")
@@ -216,7 +225,7 @@ def main(argv=None):
     if a.cmd == "levels":
         levels(g)
     else:
-        watch(g, a.seconds, pull=a.pull)
+        watch(g, a.seconds, pull=a.pull, trace=a.trace)
     return 0
 
 

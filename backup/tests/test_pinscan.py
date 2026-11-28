@@ -95,6 +95,18 @@ class Watch(unittest.TestCase):
 
 
 class Swd(unittest.TestCase):
+    def test_never_drives_the_ptt_pads(self):
+        cfgs = []
+        class R:
+            stdout, stderr = "Error: no target\n", ""
+        def run(cmd, **kw):
+            cfgs.append(open(cmd[3]).read())
+            return R()
+        g = Gpio(FakePads({1: "3v3", 2: "float", 3: "3v3", 4: "3v3"}))
+        ps.swd(g, run=run, log=lambda m: None, settle=0, pairs=[(2, 3), (4, 2), (2, 1)])
+        self.assertEqual(len(cfgs), 1)
+        self.assertIn("swdio %d " % ps.PADS[1][0], cfgs[0])
+
     def test_finds_the_pair(self):
         class R:
             def __init__(self, out): self.stdout, self.stderr = out, ""
@@ -105,7 +117,7 @@ class Swd(unittest.TestCase):
             hit = "swclk %d " % ps.PADS[2][0] in cfg and "swdio %d " % ps.PADS[4][0] in cfg
             return R("Info : SWD DPIDR 0x2ba01477\n" if hit else "Error: no target\n")
         g = Gpio(FakePads({1: "gnd", 2: "float", 3: "3v3", 4: "3v3"}))
-        self.assertEqual(ps.swd(g, run=run, log=lambda m: None, settle=0), [(2, 4, "0x2ba01477")])
+        self.assertEqual(ps.swd(g, run=run, log=lambda m: None, settle=0, no_drive={}), [(2, 4, "0x2ba01477")])
         self.assertEqual(len(calls), 3)  # middle pads 2/3 first, stops at the hit
         gnd = ps.PADS[1][0]
         self.assertFalse(any(" %d -chip" % gnd in c for c in calls))
@@ -129,7 +141,7 @@ class Swd(unittest.TestCase):
             cfgs.append(open(cmd[3]).read())
             return R()
         g = Gpio(FakePads({1: "3v3", 2: "float", 3: "3v3", 4: "gnd"}))
-        ps.swd(g, run=run, log=lambda m: None, settle=0, pairs=[(2, 1), (2, 4), (2, 3)])
+        ps.swd(g, run=run, log=lambda m: None, settle=0, pairs=[(2, 1), (2, 4), (2, 3)], no_drive={})
         self.assertEqual(len(cfgs), 2)
         self.assertIn("swclk %d " % ps.PADS[2][0], cfgs[0])
         self.assertIn("swdio %d " % ps.PADS[1][0], cfgs[0])
