@@ -112,6 +112,20 @@ class Swd(unittest.TestCase):
         self.assertEqual(ps.pick_ground(lv), [4])
         self.assertEqual(ps.pick_ground({1: "LOW", 2: "HIGH", 3: "HIGH", 4: "LOW"}), [1, 4])
 
+    def test_given_pairs_only_and_never_a_low_pad(self):
+        cfgs = []
+        class R:
+            stdout, stderr = "Error: no target\n", ""
+        def run(cmd, **kw):
+            cfgs.append(open(cmd[3]).read())
+            return R()
+        g = Gpio(FakePads({1: "3v3", 2: "float", 3: "3v3", 4: "gnd"}))
+        ps.swd(g, run=run, log=lambda m: None, settle=0, pairs=[(2, 1), (2, 4), (2, 3)])
+        self.assertEqual(len(cfgs), 2)
+        self.assertIn("swclk %d " % ps.PADS[2][0], cfgs[0])
+        self.assertIn("swdio %d " % ps.PADS[1][0], cfgs[0])
+        self.assertIn("swdio %d " % ps.PADS[3][0], cfgs[1])
+
     def test_no_clear_ground_drives_nothing(self):
         calls = []
         g = Gpio(FakePads({p: "float" for p in ps.PADS}))

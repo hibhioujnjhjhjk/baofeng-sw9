@@ -145,16 +145,24 @@ def pair_order(gnd):
     return pairs
 
 
-def swd(g, run=subprocess.run, log=print, settle=0.02, force=False):
+def swd(g, run=subprocess.run, log=print, settle=0.02, force=False, pairs=None):
     """Ground pads are never driven: that would short a Pi output to the radio's ground.
-    Stops at the first pair that answers."""
+    `pairs` limits the scan to given (SWCLK, SWDIO) pads. Stops at the first pair that answers."""
     lv = levels(g, log=log, settle=settle)
     gnd = pick_ground(lv)
-    if len(gnd) != 1 and not force:
+    if pairs:
+        low = [p for p, c in lv.items() if c.startswith("LOW")]
+        skip = [cd for cd in pairs if set(cd) & set(low)]
+        for cd in skip:
+            log("SWCLK=pad %d SWDIO=pad %d: skipped, a pad reads LOW (maybe ground), not driving it" % cd)
+        pairs = [cd for cd in pairs if cd not in skip]
+    elif len(gnd) != 1 and not force:
         log("expected exactly one LOW (ground) pad, got %d: check the wiring, nothing driven" % len(gnd))
         return []
+    else:
+        pairs = pair_order(gnd)
     found = []
-    for clk, dio in pair_order(gnd):
+    for clk, dio in pairs:
         with tempfile.NamedTemporaryFile("w", suffix=".cfg", delete=False) as f:
             f.write(OCD.format(clk=PADS[clk][0], dio=PADS[dio][0]))
         try:
@@ -182,10 +190,12 @@ def main(argv=None):
     sub.add_parser("levels")
     p = sub.add_parser("watch"); p.add_argument("--seconds", type=int, default=20)
     p = sub.add_parser("swd"); p.add_argument("--force", action="store_true", help="scan even without one clear GND pad")
+    p.add_argument("--pair", action="append", type=lambda v: tuple(int(x) for x in v.split(",")),
+                   help="CLK,DIO pad numbers to try, e.g. --pair 2,1 (repeatable); skips the GND check")
     a = ap.parse_args(argv)
     g = Gpio()
     if a.cmd == "swd":
-        return 0 if swd(g, force=a.force) else 1
+        return 0 if swd(g, force=a.force, pairs=a.pair) else 1
     if a.cmd == "header":
         return 0 if header(g) else 1
     if a.cmd == "levels":
