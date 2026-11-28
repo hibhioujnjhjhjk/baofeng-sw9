@@ -6,6 +6,7 @@
 Best: every pad goes to the Pi through its own 4.7k-22k resistor. Without them, a pad at battery voltage can\ndamage the Pi; the owner may accept that risk. Pi GND goes to the radio's antenna connector metal.
 Never connect the Pi's 3.3 V or 5 V pins. Nothing here writes to the radio's memory.
 
+  python3 pinscan.py header     # radio unplugged, jumper pin 11 to 13: checks the header orientation
   python3 pinscan.py levels     # radio on: which pads sit high, low or float
   python3 pinscan.py watch      # power-cycle the radio while it runs: which pads toggle (UART TX)
   python3 pinscan.py swd        # skips the GND pad, tries the other pads as SWCLK/SWDIO, reads only the chip's debug ID
@@ -14,7 +15,7 @@ import argparse, mmap, os, re, struct, subprocess, sys, tempfile, time
 
 # pad number -> (BCM GPIO, Pi 400 header pin)
 PADS = {1: (11, 23), 2: (25, 22), 3: (18, 12), 4: (24, 18)}
-GPLEV0, PUPDN0 = 0x34, 0xE4          # BCM2711 level register, pull-control registers (2 bits per pin)
+GPSET0, GPCLR0, GPLEV0, PUPDN0 = 0x1C, 0x28, 0x34, 0xE4          # BCM2711 level register, pull-control registers (2 bits per pin)
 PULL = {"none": 0, "up": 1, "down": 2}
 
 
@@ -38,6 +39,12 @@ class Gpio:
         self._wr(off, self._rd(off) & ~(7 << 3 * (gpio % 10)))
         off, sh = PUPDN0 + 4 * (gpio // 16), 2 * (gpio % 16)
         self._wr(off, (self._rd(off) & ~(3 << sh)) | PULL[pull] << sh)
+
+    def output(self, gpio, value):
+        """Only used by `header`, on GPIO17 with nothing but a jumper attached."""
+        off = 4 * (gpio // 10)
+        self._wr(off, (self._rd(off) & ~(7 << 3 * (gpio % 10))) | 1 << 3 * (gpio % 10))
+        self._wr(GPSET0 if value else GPCLR0, 1 << gpio)
 
     def levels(self):
         return self._rd(GPLEV0)
@@ -88,6 +95,22 @@ def watch(g, seconds=20, log=print, clock=time.monotonic):
     return edges
 
 
+def header(g, log=print, settle=0.02):
+    """Radio unplugged, one jumper from header pin 11 to pin 13. Wherever the rows really are, those two
+    positions never land on a power pin, so this is safe even if the header is read the wrong way round."""
+    out_gp, in_gp = 17, 27                     # pin 11, pin 13
+    ok = True
+    for val, pull in ((1, "down"), (0, "up")):
+        g.input(in_gp, pull)
+        g.output(out_gp, val)
+        time.sleep(settle)
+        ok &= g.read(in_gp) == val
+    g.input(out_gp, "none"); g.input(in_gp, "none")
+    log("OK: you counted the header right; wire the radio as in the table" if ok else
+        "FAIL: the jumper isn't on pins 11 and 13; the header is the other way round from how you counted")
+    return ok
+
+
 OCD = """adapter driver bcm2835gpio
 bcm2835gpio peripheral_base 0xFE000000
 bcm2835gpio speed_coeffs 236181 60
@@ -134,6 +157,7 @@ def swd(g, run=subprocess.run, log=print, settle=0.02, force=False):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("header", help="radio unplugged: jumper pin 11 to pin 13, checks you counted the header right")
     sub.add_parser("levels")
     p = sub.add_parser("watch"); p.add_argument("--seconds", type=int, default=20)
     p = sub.add_parser("swd"); p.add_argument("--force", action="store_true", help="scan even without one clear GND pad")
@@ -141,6 +165,8 @@ def main(argv=None):
     g = Gpio()
     if a.cmd == "swd":
         return 0 if swd(g, force=a.force) else 1
+    if a.cmd == "header":
+        return 0 if header(g) else 1
     if a.cmd == "levels":
         levels(g)
     else:

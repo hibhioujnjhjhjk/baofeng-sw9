@@ -52,6 +52,27 @@ class Levels(unittest.TestCase):
             self.assertEqual(pull, 0)
 
 
+class Header(unittest.TestCase):
+    def _gpio(self, wired):
+        mem = bytearray(4096)
+        state = {"out": 0}
+        class G(ps.Gpio):
+            def _wr(self, off, v):
+                if off == ps.GPSET0: state["out"] = 1
+                elif off == ps.GPCLR0: state["out"] = 0
+                else: struct.pack_into("<I", self.m, off, v)
+            def read(self, gp):
+                pull = struct.unpack_from("<I", self.m, ps.PUPDN0 + 4 * (gp // 16))[0] >> 2 * (gp % 16) & 3
+                return state["out"] if wired else int(pull == 1)
+        return G(mem)
+
+    def test_jumper_on_11_13(self):
+        self.assertTrue(ps.header(self._gpio(True), log=lambda m: None, settle=0))
+
+    def test_jumper_elsewhere(self):
+        self.assertFalse(ps.header(self._gpio(False), log=lambda m: None, settle=0))
+
+
 class Watch(unittest.TestCase):
     def test_counts_toggles(self):
         tx = ps.PADS[3][0]
