@@ -65,3 +65,6 @@
 - The USB-C port is on the battery pack (charging only), so it can't reach the radio's MCU.
 - 4-pad levels (good ground on the board): radio on, pads 1/3/4 HIGH and pad 2 floats; radio off, pads 1/3/4 LOW and pad 2 floats. `watch` with a pull: no data bursts on any pad, only power-on edges (a few bounces on 3 and 4).
 - SWD tries with SWCLK=pad 2 and SWDIO=pad 3 or pad 4: "cannot read IDR". **Running them keyed the transmitter** (red TX LED each time), so pad 3 or 4 is probably the PTT line (active low). Don't drive pads 3/4 with the battery in and no antenna/dummy load.
+- `watch --trace` with 3 PTT presses: pad 4 went low/high 3 times with switch bounce -> **pad 4 = PTT key (active low)**. Pad 3 shows short unexplained bursts (~6 changes) in some runs, none in others; `swd` now refuses to drive pads 3 and 4.
+- Serial probe (Pi UART, pad 2 <- Pi TX pin 8, pad 1 -> Pi RX pin 10): KDH hello with BFCOLORS and COLORPRO at 115200/57600/38400/19200/9600 got no answer (serial console disabled; radio mode for the valid run not recorded). Next: pad 3 as radio TX (pin 10), passive listen during boot/PTT/UPDATE, then the probe loop in both modes.
+- Pi gotcha: raspi-config can leave `serial-getty@ttyS0` running, which blocks `/dev/serial0` (permission denied) and can eat replies; `sudo systemctl disable --now serial-getty@ttyS0`.
