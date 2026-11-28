@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 deerhunter062109
+"""Find which of the SW-9's 4 test pads is GND, power, SWD or UART, using only a Raspberry Pi 400.
+
+Every pad goes to the Pi through its own 4.7k-22k resistor. Pi GND goes to the radio's antenna connector metal.
+Never connect the Pi's 3.3 V or 5 V pins. Nothing here writes to the radio's memory.
+
+  python3 pinscan.py levels     # radio on: which pads sit high, low or float
+  python3 pinscan.py watch      # power-cycle the radio while it runs: which pads toggle (UART TX)
+  python3 pinscan.py swd        # tries every pad pair as SWCLK/SWDIO, reads only the chip's debug ID
+"""
+import argparse, mmap, os, re, struct, subprocess, sys, tempfile, time
+
+# pad number -> (BCM GPIO, Pi 400 header pin)
+PADS = {1: (11, 23), 2: (25, 22), 3: (18, 12), 4: (24, 18)}
+GPLEV0, PUPDN0 = 0x34, 0xE4          # BCM2711 level register, pull-control registers (2 bits per pin)
+PULL = {"none": 0, "up": 1, "down": 2}
+
+
+class Gpio:
+    """BCM2711 GPIO through /dev/gpiomem. Only ever sets pins to input and changes pulls."""
+
+    def __init__(self, mem=None):
+        if mem is None:
+            fd = os.open("/dev/gpiomem", os.O_RDWR | os.O_SYNC)
+            mem = mmap.mmap(fd, 4096)
+        self.m = mem
+
+    def _rd(self, off):
+        return struct.unpack_from("<I", self.m, off)[0]
+
+    def _wr(self, off, v):
+        struct.pack_into("<I", self.m, off, v)
+
+    def input(self, gpio, pull="none"):
+        off = 4 * (gpio // 10)                       # GPFSELn: 000 = input
+        self._wr(off, self._rd(off) & ~(7 << 3 * (gpio % 10)))
+        off, sh = PUPDN0 + 4 * (gpio // 16), 2 * (gpio % 16)
+        self._wr(off, (self._rd(off) & ~(3 << sh)) | PULL[pull] << sh)
+
+    def levels(self):
+        return self._rd(GPLEV0)
+
+    def read(self, gpio):
+        return self.levels() >> gpio & 1
+
+
+def classify(up, down):
+    if not up and not down:
+        return "LOW  (GND, or driven low)"
+    if up and down:
+        return "HIGH (3.3 V, UART TX idle, or SWDIO)"
+    if up and not down:
+        return "floats (follows the Pi's pull: undriven or weak pull, e.g. SWCLK, UART RX)"
+    return "odd (reads opposite to the pull, recheck the wiring)"
+
+
+def levels(g, log=print, settle=0.02):
+    out = {}
+    for pad, (gp, pin) in PADS.items():
+        g.input(gp, "up"); time.sleep(settle); up = g.read(gp)
+        g.input(gp, "down"); time.sleep(settle); down = g.read(gp)
+        g.input(gp, "none")
+        out[pad] = classify(up, down)
+        log("pad %d (Pi pin %2d): %s" % (pad, pin, out[pad]))
+    return out
+
+
+def watch(g, seconds=20, log=print, clock=time.monotonic):
+    for gp, _ in PADS.values():
+        g.input(gp, "none")
+    mask = sum(1 << gp for gp, _ in PADS.values())
+    edges = {pad: 0 for pad in PADS}
+    last = g.levels() & mask
+    log("watching %ds: turn the radio off and on (normal start, then the UPDATE screen) now" % seconds)
+    end = clock() + seconds
+    while clock() < end:
+        now = g.levels() & mask
+        ch = now ^ last
+        if ch:
+            for pad, (gp, _) in PADS.items():
+                if ch >> gp & 1:
+                    edges[pad] += 1
+            last = now
+    for pad, (gp, pin) in PADS.items():
+        log("pad %d (Pi pin %2d): %6d changes, ends %s" % (pad, pin, edges[pad], "high" if last >> gp & 1 else "low"))
+    return edges
+
+
+OCD = """adapter driver bcm2835gpio
+bcm2835gpio peripheral_base 0xFE000000
+bcm2835gpio speed_coeffs 236181 60
+adapter gpio swclk {clk} -chip 0
+adapter gpio swdio {dio} -chip 0
+transport select swd
+adapter speed 50
+swd newdap chip cpu -enable
+dap create chip.dap -chain-position chip.cpu
+"""
+
+
+def swd(run=subprocess.run, log=print):
+    found = []
+    for clk in PADS:
+        for dio in PADS:
+            if clk == dio:
+                continue
+            with tempfile.NamedTemporaryFile("w", suffix=".cfg", delete=False) as f:
+                f.write(OCD.format(clk=PADS[clk][0], dio=PADS[dio][0]))
+            try:
+                r = run(["sudo", "openocd", "-f", f.name, "-c", "init; shutdown"],
+                        capture_output=True, text=True, timeout=20)
+                text = (r.stdout or "") + (r.stderr or "")
+            except subprocess.TimeoutExpired:
+                text = ""
+            finally:
+                os.unlink(f.name)
+            m = re.search(r"DPIDR (0x[0-9a-fA-F]+)", text)
+            log("SWCLK=pad %d SWDIO=pad %d: %s" % (clk, dio, "FOUND, debug ID " + m.group(1) if m else "nothing"))
+            if m:
+                found.append((clk, dio, m.group(1)))
+    if not found:
+        log("no pair answered: the pads may be UART, or the debug port is disabled")
+    return found
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("levels")
+    p = sub.add_parser("watch"); p.add_argument("--seconds", type=int, default=20)
+    sub.add_parser("swd")
+    a = ap.parse_args(argv)
+    if a.cmd == "swd":
+        return 0 if swd() else 1
+    g = Gpio()
+    if a.cmd == "levels":
+        levels(g)
+    else:
+        watch(g, a.seconds)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

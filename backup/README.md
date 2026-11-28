@@ -52,3 +52,24 @@ saves `sw9-backup-<date>.tar.gz`. Copy that file off the Pi and send me the prin
 
 Stop. Don't run any "unlock" or "erase" command: on these chips, turning protection off erases the whole flash,
 which is the thing we're trying to save. Send me the output and we'll pick another route.
+
+## Finding the pad pinout without a multimeter (`pinscan.py`)
+
+For the 4 test pads behind the MCU (pad 1 = the end nearest the antenna side, as in the close-up photo).
+Each pad goes to the Pi through its own **4.7k–22k resistor** (protects the Pi if a pad carries battery voltage).
+
+| Pad | Resistor to Pi 400 pin |
+|---|---|
+| 1 | pin 23 (GPIO11) |
+| 2 | pin 22 (GPIO25) |
+| 3 | pin 12 (GPIO18) |
+| 4 | pin 18 (GPIO24) |
+| antenna connector metal | pin 20 (GND), plain wire |
+
+No Pi 3.3 V or 5 V. Then, radio on:
+
+```
+python3 pinscan.py levels
+python3 pinscan.py watch     # power-cycle the radio while it runs
+python3 pinscan.py swd       # needs: sudo apt install openocd
+```

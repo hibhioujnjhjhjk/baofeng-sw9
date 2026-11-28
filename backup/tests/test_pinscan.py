@@ -1,0 +1,84 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 deerhunter062109
+import os, struct, sys, unittest
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import pinscan as ps
+
+
+class FakePads(bytearray):
+    """GPIO block where each pad is GND, 3V3 or floating (follows the Pi's pull)."""
+
+    def __init__(self, kinds):
+        super().__init__(4096)
+        self.kinds = kinds
+
+    def __getitem__(self, k):
+        if isinstance(k, slice) and k.start == ps.GPLEV0:
+            v = 0
+            for pad, (gp, _) in ps.PADS.items():
+                kind = self.kinds[pad]
+                pull = struct.unpack_from("<I", self, ps.PUPDN0 + 4 * (gp // 16))[0] >> 2 * (gp % 16) & 3
+                v |= (kind == "3v3" or (kind == "float" and pull == 1)) << gp
+            return struct.pack("<I", v)
+        return bytearray.__getitem__(self, k)
+
+
+def lev(mem):
+    return struct.unpack(b"<I", mem[ps.GPLEV0:ps.GPLEV0 + 4])[0]
+
+
+class Gpio(ps.Gpio):
+    def _rd(self, off):
+        return lev(self.m) if off == ps.GPLEV0 else struct.unpack_from("<I", self.m, off)[0]
+
+
+class Levels(unittest.TestCase):
+    def test_classify_pads(self):
+        g = Gpio(FakePads({1: "3v3", 2: "gnd", 3: "float", 4: "3v3"}))
+        out = ps.levels(g, log=lambda m: None, settle=0)
+        self.assertTrue(out[1].startswith("HIGH"))
+        self.assertTrue(out[2].startswith("LOW"))
+        self.assertTrue(out[3].startswith("floats"))
+
+    def test_only_inputs_and_pulls_touched(self):
+        mem = FakePads({p: "float" for p in ps.PADS})
+        mem[0:24] = b"\xff" * 24
+        g = Gpio(mem)
+        ps.levels(g, log=lambda m: None, settle=0)
+        for gp, _ in ps.PADS.values():
+            fsel = struct.unpack_from("<I", mem, 4 * (gp // 10))[0] >> 3 * (gp % 10) & 7
+            self.assertEqual(fsel, 0)
+            pull = struct.unpack_from("<I", mem, ps.PUPDN0 + 4 * (gp // 16))[0] >> 2 * (gp % 16) & 3
+            self.assertEqual(pull, 0)
+
+
+class Watch(unittest.TestCase):
+    def test_counts_toggles(self):
+        tx = ps.PADS[3][0]
+        seq = iter([0, 1 << tx, 0, 1 << tx, 1 << tx])
+        g = ps.Gpio(bytearray(4096))
+        g.levels = lambda: next(seq, 1 << tx)
+        t = iter(range(100))
+        edges = ps.watch(g, seconds=5, log=lambda m: None, clock=lambda: next(t))
+        self.assertEqual(edges[3], 3)
+        self.assertEqual(edges[1], 0)
+
+
+class Swd(unittest.TestCase):
+    def test_finds_the_pair(self):
+        class R:
+            def __init__(self, out): self.stdout, self.stderr = out, ""
+        calls = []
+        def run(cmd, **kw):
+            cfg = open(cmd[3]).read()
+            calls.append(cmd)
+            hit = "swclk %d " % ps.PADS[2][0] in cfg and "swdio %d " % ps.PADS[4][0] in cfg
+            return R("Info : SWD DPIDR 0x2ba01477\n" if hit else "Error: no target\n")
+        self.assertEqual(ps.swd(run=run, log=lambda m: None), [(2, 4, "0x2ba01477")])
+        self.assertEqual(len(calls), 12)
+        for c in calls:
+            self.assertNotIn("flash", " ".join(c))
+
+
+if __name__ == "__main__":
+    unittest.main()
