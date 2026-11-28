@@ -55,7 +55,7 @@ which is the thing we're trying to save. Send me the output and we'll pick anoth
 
 ## Finding the pad pinout without a multimeter (`pinscan.py`)
 
-For the 4 test pads behind the MCU (pad 1 = the end nearest the antenna side, as in the close-up photo).
+For the 4 test pads behind the MCU (numbered 1–4 left to right, with the display connector on the right).
 Each pad goes to the Pi through its own **4.7k–22k resistor** (protects the Pi if a pad carries battery voltage).
 
 | Pad | Resistor to Pi 400 pin |
