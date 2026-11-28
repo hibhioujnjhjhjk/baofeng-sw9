@@ -50,3 +50,9 @@
   Host-tested against a fake chip. Defaults from the UV-18 Pro dumper (USART1 PA9/PA10, sysmem 0x1FFFAC00, bare .kdhx); unconfirmed on an SW-9.
 - backup/: read-only SWD backup for a Raspberry Pi 400 (bcm2835gpio, peripheral base 0xFE000000, OpenOCD 0.12+).
   Config parses; untested on hardware. Debian's OpenOCD 0.11 has no `adapter gpio` syntax, 0.12 is in Bookworm.
+
+## Live radio results (2026-11-27, owner's SW-9: Radio 1.00 / FW 0.05 / HW 1.00)
+- Bluetooth Data mode (BLE `walkie-talkie`, service ffe0, char ffe1): ACKs `PROGRAMCOLORPROU`, ignores `PROGRAMBFCOLORSU`. CPS read works over it: model `UV36PRO`, 33,664-byte settings backup (`tools/ble_probe.py backup`).
+- Updater mode: hold SK1 + SK2 at power-on, screen shows "UPDATE...". BLE is off in this mode.
+- Side 2-pin Kenwood jack, CH340 cable proven on UV-5R/880S/DM-32 (and RadioFoundry flash): no answer from the factory CPS or `kdh_tool probe`, in normal mode (COLORPRO) or updater mode (COLORPRO, BFCOLORS at 115200, 57600, 9600). TIDRADIO TD-BL-2 BLE dongle (data chars ff01/ff02; ff21/ff22 is the dongle's own channel) also gets no answer in normal mode.
+- Conclusion: the side jack appears to carry no serial, so the bootloader's wired port is internal. Next is opening the radio for UART/SWD pads.
