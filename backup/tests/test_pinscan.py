@@ -94,6 +94,28 @@ class Watch(unittest.TestCase):
         self.assertEqual(pulls, ["up"] * 4 + ["none"] * 4)
 
 
+class Reset(unittest.TestCase):
+    def test_reset_pad_low_only_during_each_try(self):
+        g = Gpio(FakePads({1: "float", 2: "float", 3: "3v3", 4: "3v3"}))
+        gp = ps.PADS[3][0]
+        seen = []
+        class R:
+            stdout, stderr = "Error: no target\n", ""
+        def run(cmd, **kw):
+            seen.append((g._rd(4 * (gp // 10)) >> 3 * (gp % 10) & 7, g._rd(0x28)))
+            return R()
+        ps.swd(g, run=run, log=lambda m: None, settle=0, pairs=[(2, 1), (1, 2), (2, 3)], reset_pad=3)
+        self.assertEqual(len(seen), 2)
+        self.assertTrue(all(fsel == 1 and clr >> gp & 1 for fsel, clr in seen))
+        self.assertEqual(g._rd(4 * (gp // 10)) >> 3 * (gp % 10) & 7, 0)
+
+    def test_ptt_pad_is_never_pulled_low(self):
+        g = Gpio(FakePads({1: "float", 2: "float", 3: "3v3", 4: "3v3"}))
+        with self.assertRaises(ValueError):
+            ps.pulse(g, 4, log=lambda m: None, sleep=lambda s: None)
+        self.assertEqual(ps.swd(g, run=None, log=lambda m: None, settle=0, pairs=[(2, 1)], reset_pad=4), [])
+
+
 class Swd(unittest.TestCase):
     def test_never_drives_the_ptt_pads(self):
         cfgs = []

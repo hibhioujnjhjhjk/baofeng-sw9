@@ -18,6 +18,7 @@ PADS = {1: (11, 23), 2: (25, 22), 3: (18, 12), 4: (24, 18)}
 GPSET0, GPCLR0, GPLEV0, PUPDN0 = 0x1C, 0x28, 0x34, 0xE4          # BCM2711 level register, pull-control registers (2 bits per pin)
 PULL = {"none": 0, "up": 1, "down": 2}
 NO_DRIVE = {3: "keyed the transmitter when driven (PTT line?)", 4: "reacts to the PTT key"}
+NEVER_LOW = {4: "is the PTT key: pulling it low transmits"}
 
 
 class Gpio:
@@ -42,7 +43,7 @@ class Gpio:
         self._wr(off, (self._rd(off) & ~(3 << sh)) | PULL[pull] << sh)
 
     def output(self, gpio, value):
-        """Only used by `header`, on GPIO17 with nothing but a jumper attached."""
+        """Used by `header` (GPIO17, jumper only) and to pull a reset-candidate pad low (never driven high)."""
         off = 4 * (gpio // 10)
         self._wr(off, (self._rd(off) & ~(7 << 3 * (gpio % 10))) | 1 << 3 * (gpio % 10))
         self._wr(GPSET0 if value else GPCLR0, 1 << gpio)
@@ -158,10 +159,34 @@ def pair_order(gnd):
     return pairs
 
 
-def swd(g, run=subprocess.run, log=print, settle=0.02, force=False, pairs=None, verbose=False, no_drive=None):
+def hold_low(g, pad):
+    """Pull a pad low (reset candidate). Returns a release function that turns it back into an input."""
+    if pad in NEVER_LOW:
+        raise ValueError("pad %d %s" % (pad, NEVER_LOW[pad]))
+    gp = PADS[pad][0]
+    g.output(gp, 0)
+    return lambda: g.input(gp, "none")
+
+
+def pulse(g, pad, seconds=2.0, log=print, sleep=time.sleep):
+    release = hold_low(g, pad)
+    log("pad %d held low for %.1fs: watch the radio (screen off / restart = this pad is reset)" % (pad, seconds))
+    try:
+        sleep(seconds)
+    finally:
+        release()
+    log("pad %d released" % pad)
+
+
+def swd(g, run=subprocess.run, log=print, settle=0.02, force=False, pairs=None, verbose=False, no_drive=None,
+        reset_pad=None):
     """Ground pads are never driven: that would short a Pi output to the radio's ground.
-    `pairs` limits the scan to given (SWCLK, SWDIO) pads. Stops at the first pair that answers."""
+    `pairs` limits the scan to given (SWCLK, SWDIO) pads. Stops at the first pair that answers.
+    `reset_pad` is held low during each try (connect under reset), only ever pulled low."""
     no_drive = NO_DRIVE if no_drive is None else no_drive
+    if reset_pad in NEVER_LOW:
+        log("pad %d %s, not using it as reset" % (reset_pad, NEVER_LOW[reset_pad]))
+        return []
     lv = levels(g, log=log, settle=settle)
     gnd = pick_ground(lv)
     if pairs:
@@ -179,10 +204,13 @@ def swd(g, run=subprocess.run, log=print, settle=0.02, force=False, pairs=None, 
         bad = min(set(cd) & set(no_drive))
         log("SWCLK=pad %d SWDIO=pad %d: skipped, pad %d %s" % (cd + (bad, no_drive[bad])))
     pairs = [cd for cd in pairs if not set(cd) & set(no_drive)]
+    if reset_pad:
+        pairs = [cd for cd in pairs if reset_pad not in cd]
     found = []
     for clk, dio in pairs:
         with tempfile.NamedTemporaryFile("w", suffix=".cfg", delete=False) as f:
             f.write(OCD.format(clk=PADS[clk][0], dio=PADS[dio][0]))
+        release = hold_low(g, reset_pad) if reset_pad else None
         try:
             r = run(["sudo", "openocd", "-f", f.name, "-c", "init; shutdown"],
                     capture_output=True, text=True, timeout=20)
@@ -190,6 +218,8 @@ def swd(g, run=subprocess.run, log=print, settle=0.02, force=False, pairs=None, 
         except subprocess.TimeoutExpired:
             text = ""
         finally:
+            if release:
+                release()
             os.unlink(f.name)
         m = re.search(r"DPIDR (0x[0-9a-fA-F]+)", text)
         log("SWCLK=pad %d SWDIO=pad %d: %s" % (clk, dio, "FOUND, debug ID " + m.group(1) if m else "nothing"))
@@ -216,10 +246,20 @@ def main(argv=None):
     p.add_argument("--pair", action="append", type=lambda v: tuple(int(x) for x in v.split(",")),
                    help="CLK,DIO pad numbers to try, e.g. --pair 2,1 (repeatable); skips the GND check")
     p.add_argument("-v", "--verbose", action="store_true", help="show OpenOCD's output for each try")
+    p.add_argument("--reset-pad", type=int, choices=sorted(PADS), help="hold this pad low while connecting")
+    p = sub.add_parser("pulse", help="pull one pad low briefly to see if it resets the radio")
+    p.add_argument("pad", type=int, choices=sorted(PADS)); p.add_argument("--seconds", type=float, default=2.0)
     a = ap.parse_args(argv)
     g = Gpio()
     if a.cmd == "swd":
-        return 0 if swd(g, force=a.force, pairs=a.pair, verbose=a.verbose) else 1
+        return 0 if swd(g, force=a.force, pairs=a.pair, verbose=a.verbose, reset_pad=a.reset_pad) else 1
+    if a.cmd == "pulse":
+        try:
+            pulse(g, a.pad, a.seconds)
+        except ValueError as e:
+            print(e)
+            return 1
+        return 0
     if a.cmd == "header":
         return 0 if header(g) else 1
     if a.cmd == "levels":
