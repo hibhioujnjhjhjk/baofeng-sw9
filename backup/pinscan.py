@@ -247,12 +247,15 @@ def main(argv=None):
                    help="CLK,DIO pad numbers to try, e.g. --pair 2,1 (repeatable); skips the GND check")
     p.add_argument("-v", "--verbose", action="store_true", help="show OpenOCD's output for each try")
     p.add_argument("--reset-pad", type=int, choices=sorted(PADS), help="hold this pad low while connecting")
+    p.add_argument("--allow", action="append", type=int, default=[], choices=sorted(set(NO_DRIVE) - set(NEVER_LOW)),
+                   help="let swd drive this normally-blocked pad (never the PTT pad)")
     p = sub.add_parser("pulse", help="pull one pad low briefly to see if it resets the radio")
     p.add_argument("pad", type=int, choices=sorted(PADS)); p.add_argument("--seconds", type=float, default=2.0)
     a = ap.parse_args(argv)
     g = Gpio()
     if a.cmd == "swd":
-        return 0 if swd(g, force=a.force, pairs=a.pair, verbose=a.verbose, reset_pad=a.reset_pad) else 1
+        return 0 if swd(g, force=a.force, pairs=a.pair, verbose=a.verbose, reset_pad=a.reset_pad,
+                        no_drive={k: v for k, v in NO_DRIVE.items() if k not in a.allow}) else 1
     if a.cmd == "pulse":
         try:
             pulse(g, a.pad, a.seconds)

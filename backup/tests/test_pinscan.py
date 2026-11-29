@@ -116,6 +116,21 @@ class Reset(unittest.TestCase):
         self.assertEqual(ps.swd(g, run=None, log=lambda m: None, settle=0, pairs=[(2, 1)], reset_pad=4), [])
 
 
+class Allow(unittest.TestCase):
+    def test_allow_unblocks_pad_3_but_never_ptt(self):
+        with self.assertRaises(SystemExit):
+            ps.main(["swd", "--allow", "4"])
+        calls = []
+        orig = ps.swd, ps.Gpio
+        ps.swd = lambda g, **kw: calls.append(kw["no_drive"]) or []
+        ps.Gpio = lambda: None
+        try:
+            ps.main(["swd", "--allow", "3", "--pair", "1,3"])
+        finally:
+            ps.swd, ps.Gpio = orig
+        self.assertEqual(sorted(calls[0]), [4])
+
+
 class Swd(unittest.TestCase):
     def test_never_drives_the_ptt_pads(self):
         cfgs = []
